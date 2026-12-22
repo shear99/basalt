@@ -288,47 +288,6 @@ bool is_reserved_name(const std::string& name) {
     return reserved.find(name) != reserved.end() || name.rfind("param-str-", 0) == 0;
 }
 
-bool non_literal(char c) {
-    switch (c) {
-        case '|': case '.': case '(': case ')': case '[': case ']': case '{': case '}': case '*': case '+': case '?':
-        case '^': case '$':
-            return true;
-        default:
-            return false;
-    }
-}
-
-bool escaped_in_regexps_but_not_in_literals(char c) {
-    switch (c) {
-        case '^': case '$': case '.': case '[': case ']': case '(': case ')': case '|': case '{': case '}': case '*':
-        case '+': case '?':
-            return true;
-        default:
-            return false;
-    }
-}
-
-// The length of a backslash escape the GBNF parser understands at `pos`, 0 if it is not one.
-size_t gbnf_escape_length(const std::string& pattern, size_t pos) {
-    if (pos + 1 >= pattern.length() || pattern[pos] != '\\') return 0;
-    size_t n_hex = 0;
-    switch (pattern[pos + 1]) {
-        case 'x': n_hex = 2; break;
-        case 'u': n_hex = 4; break;
-        case 'U': n_hex = 8; break;
-        case 't': case 'r': case 'n': case '\\': case '"': case '[': case ']': case '-':
-            return 2;
-        default:
-            return 0;
-    }
-    if (pos + 2 + n_hex > pattern.length()) return 0;
-    for (size_t i = pos + 2; i < pos + 2 + n_hex; i++) {
-        char h = pattern[i];
-        if (!((h >= '0' && h <= '9') || (h >= 'a' && h <= 'f') || (h >= 'A' && h <= 'F'))) return 0;
-    }
-    return 2 + n_hex;
-}
-
 // Bytes below 0x20 and 0x7F as GBNF \xNN escapes; every other byte passes through untouched. A JSON schema can
 // carry a raw control byte (a decoded \u0000 escape in a pattern or an enum string), and the grammar parser reads its
 // text as a C string: a raw NUL would end the text mid-rule ("unexpected end of input"). The escape names the

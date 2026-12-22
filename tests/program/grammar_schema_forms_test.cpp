@@ -1,6 +1,7 @@
 // tests/program/grammar_schema_forms_test.cpp - grammar_schema_test cases: JSON-argument forms, the ERNIE and shared-block
 // tool forms, open parameters, unordered nested objects and the union/param-close exclusion.
 #include "grammar_schema_fixture.hpp"
+#include "json_value.hpp"
 
 namespace grammar_schema_test {
 // A form with JSON arguments, each call its own block opened by a header that a text block shares.
@@ -782,4 +783,55 @@ void test_mixed_union_and_param_close_exclusion() {
         for (const char* v : {"-000", "-025", "-24"}) CHECK(!ok(max_neg25, v));
     }
 }
+
+// A pattern is about the characters of the string, and the string is written as JSON: what the grammar takes is a JSON
+// string that the pattern matches.
+void test_patterns() {
+    struct Case {
+        const char* pattern;
+        std::vector<const char*> takes, refuses;   // JSON texts
+    };
+    const Case cases[] = {
+        // a dot and a negated class take a quote, a backslash and a line break as JSON escapes only
+        {R"(^.{1,20}$)", {R"("plain")", R"("a \"b\" c")", R"("C:\\dir")", R"("a\tb")"}, {R"("a "b" c")", R"("C:\dir")", "\"a\tb\"", R"("a\nb")", R"("")"}},
+        {R"(^[^,]+$)", {R"("a b")", R"("a\nb")", R"("a\"b")"}, {R"("a,b")", "\"a\nb\"", R"("a"b")"}},
+        {R"(^[^ ]+ [^ ]+$)", {R"("two words")", R"("say \"hi\"")"}, {R"("prompt")", R"("prompt"} {"x")"}},
+        {R"(^[ -~]+$)", {R"("a\"b\\c")"}, {R"("a"b")", R"("a\b")", "\"\xC3\xA9\""}},
+        {R"(^a\nb\\$)", {R"("a\nb\\")"}, {"\"a\nb\\\\\"", R"("a\nb\")"}},
+        // the shorthands, alone and in a class
+        {R"(^\d{4}-\d{2}$)", {R"("2026-12")"}, {R"("Dec 2026")", R"("2026-1")"}},
+        {R"(^\w+\s\S+$)", {R"("a_1 b!")", R"("a\tb")"}, {R"("a1")", R"("a b c")", "\"a\tb\""}},
+        {R"(^\D\W$)", {R"("a-")", R"("-\"")"}, {R"("1-")", R"("ab")"}},
+        {R"(^[\w.\-]+@[^\s@]+$)", {R"("a.b-c@d.e")"}, {R"("a b@c")", R"("a@b c")", R"("a@b@c")"}},
+        {R"(^[\s\S]*$)", {R"("")", R"("a \"b\"\n")"}, {R"("a"b")"}},
+        // any punctuation may be escaped
+        {R"(^https?:\/\/[a-z\.]+$)", {R"("https://a.b")"}, {R"("https:a.b")"}},
+        // without an anchor anything may stand before or after the match
+        {R"([0-9]+)", {R"("7")", R"("no. 7, \"left\"")"}, {R"("none")", R"("no. 7 "left"")"}},
+        {R"(^ab)", {R"("ab")", R"("abc")"}, {R"("cab")", R"("a")"}},
+        {R"(\.pdf$)", {R"("a.pdf")"}, {R"("a.pdf.txt")", R"("apdf")"}},
+        {R"(^\d+\$)", {R"("5$")", R"("5$ each")"}, {R"("5")"}},
+        // alternatives, with anchors of their own and with the pattern's
+        {R"(^$|^\d+$)", {R"("")", R"("12")"}, {R"("a")", R"("1a")"}},
+        {R"(^a|b$)", {R"("a")", R"("b")"}, {R"("ab")", R"("cad")"}},
+        {R"(cat|dog)", {R"("a cat")", R"("dogs")"}, {R"("cow")"}},
+        // still any string: what a grammar cannot say, or this one does not
+        {R"(^(?=a)a$)", {R"("b")"}, {}},
+        {R"(^\bfoo$)", {R"("b")"}, {}},
+        {R"(^\p{L}+$)", {R"("1")"}, {}},
+        {R"(^(a$|b)$)", {R"("c")"}, {}},
+    };
+    for (const Case& c : cases) {
+        auto g = build("{\"type\":\"string\",\"pattern\":" + JsonValue::quote(c.pattern) + "}");
+        CHECK(g);
+        if (!g) continue;
+        for (const char* text : c.takes)
+            if (!ok(g, text)) { std::printf("FAIL pattern %s refuses %s\n", c.pattern, text); ++g_fail; }
+        for (const char* text : c.refuses)
+            if (ok(g, text)) { std::printf("FAIL pattern %s takes %s\n", c.pattern, text); ++g_fail; }
+    }
+    std::string err;
+    CHECK(json_schema_to_gbnf(R"({"type":"string","pattern":"^[b-a]$"})", err).empty() && err.find("out of order") != std::string::npos);
+}
+
 }  // namespace grammar_schema_test

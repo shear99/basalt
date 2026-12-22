@@ -48,5 +48,6 @@ void test_open_parameters();
 void test_empty_invoke_close();
 void test_optional_after_undeclared();
 void test_unordered_nested_objects();
+void test_patterns();
 void test_mixed_union_and_param_close_exclusion();
 }  // namespace grammar_schema_test

@@ -428,19 +428,18 @@ void llama_schema_cases_c(const std::function<void(const TestCase &)> & test) {
         })""",
         R"""(
             char ::= [^"\\\x7F\x00-\x1F] | [\\] (["\\bfnrt] | "u" [0-9a-fA-F]{4})
-            root ::= string
+            root ::= "\"" (char* [0-9]+ char*) "\""
             space ::= | " " | "\n"{1,2} [ \t]{0,20}
-            string ::= "\"" char* "\""
         )"""
     });
 
     // the rules of the partial conversion (here "root-0") must not leak into the grammar
     test({
         SUCCESS,
-        "regexp with unsupported shorthand",
+        "regexp with an unsupported escape",
         R"""({
             "type": "string",
-            "pattern": "^[0-9]{3}\\w$"
+            "pattern": "^[0-9]{3}\\b$"
         })""",
         R"""(
             char ::= [^"\\\x7F\x00-\x1F] | [\\] (["\\bfnrt] | "u" [0-9a-fA-F]{4})
@@ -458,7 +457,7 @@ void llama_schema_cases_c(const std::function<void(const TestCase &)> & test) {
             "pattern": "^[a-z\\-]+$"
         })""",
         R"""(
-            root ::= "\"" ([a-z\-]+) "\""
+            root ::= "\"" ([\-a-z]+) "\""
             space ::= | " " | "\n"{1,2} [ \t]{0,20}
         )"""
     });
@@ -471,7 +470,7 @@ void llama_schema_cases_c(const std::function<void(const TestCase &)> & test) {
             "pattern": "^a\\-b$"
         })""",
         R"""(
-            root ::= "\"" ("a\-b") "\""
+            root ::= "\"" ("a-b") "\""
             space ::= | " " | "\n"{1,2} [ \t]{0,20}
         )"""
     });

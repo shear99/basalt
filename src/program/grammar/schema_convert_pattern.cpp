@@ -3,16 +3,189 @@
 
 namespace basalt::program::grammar {
 
-std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, const std::string& name) {
-    if (pattern.length() < 2 || pattern.front() != '^' || pattern.back() != '$') {
-        throw unsupported_pattern("not anchored with '^' and '$'");
+namespace {
+
+constexpr uint32_t kLastChar = 0x10FFFF;
+
+// Characters, as ranges with both ends included.
+using CharSet = std::vector<std::pair<uint32_t, uint32_t>>;
+
+// The regex shorthands, as ECMA-262 has them. \s leaves out the vertical tab, see others().
+const CharSet kDigits = {{'0', '9'}};
+const CharSet kWord = {{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}};
+const CharSet kSpaces = {{'\t', '\n'}, {'\f', '\r'}, {' ', ' '}, {0xA0, 0xA0}, {0x1680, 0x1680}, {0x2000, 0x200A},
+                         {0x2028, 0x2029}, {0x202F, 0x202F}, {0x205F, 0x205F}, {0x3000, 0x3000}, {0xFEFF, 0xFEFF}};
+
+// What a JSON string writes as a backslash and a letter.
+constexpr std::pair<uint32_t, char> kShortEscapes[] = {{'"', '"'}, {'\\', '\\'}, {'\b', 'b'}, {'\f', 'f'},
+                                                       {'\n', 'n'}, {'\r', 'r'}, {'\t', 't'}};
+
+bool has(const CharSet& s, uint32_t c) {
+    return std::any_of(s.begin(), s.end(), [&](const auto& r) { return r.first <= c && c <= r.second; });
+}
+
+CharSet complement(CharSet s) {
+    std::sort(s.begin(), s.end());
+    CharSet out;
+    uint32_t next = 0;
+    for (const auto& [lo, hi] : s) {
+        if (lo > next) out.emplace_back(next, lo - 1);
+        next = (std::max)(next, hi + 1);
     }
-    std::string sub_pattern = pattern.substr(1, pattern.length() - 2);
+    if (next <= kLastChar) out.emplace_back(next, kLastChar);
+    return out;
+}
+
+// Every character but those of `s`, for a negated class or a dot. Control characters that JSON can only write as \u00XX
+// are left out: nobody means them, and a model that starts to write \u00e9 would have to end in one.
+CharSet others(CharSet s) {
+    s.insert(s.end(), {{0x00, 0x07}, {0x0B, 0x0B}, {0x0E, 0x1F}, {0x7F, 0x7F}});
+    return complement(std::move(s));
+}
+
+std::string class_char(uint32_t cp) {
+    switch (cp) {
+        case '\\': return "\\\\";
+        case '"': return "\\\"";
+        case '[': return "\\[";
+        case ']': return "\\]";
+        case '-': return "\\-";
+        case '^': return "\\x5e";
+        default: return gbnf_escape_ctl(cpt_to_utf8(cp));
+    }
+}
+
+std::string class_ranges(const CharSet& s) {
+    std::string out;
+    for (const auto& [lo, hi] : s) {
+        out += class_char(lo);
+        if (hi > lo + 1) out += '-';
+        if (hi > lo) out += class_char(hi);
+    }
+    return out;
+}
+
+// The rule for one character of `s` as a JSON string writes it: itself, or its escape.
+std::string json_char_rule(const CharSet& s) {
+    std::vector<std::string> alts;
+    CharSet unwritten = complement(s);
+    unwritten.insert(unwritten.end(), {{0x00, 0x1F}, {'"', '"'}, {'\\', '\\'}});
+    const CharSet raw = complement(unwritten);
+    if (!raw.empty())
+        alts.push_back(raw.back().second == kLastChar ? "[^" + class_ranges(complement(raw)) + "]" : "[" + class_ranges(raw) + "]");
+    std::string letters;
+    for (const auto& [c, letter] : kShortEscapes)
+        if (has(s, c)) letters += class_char((uint32_t) letter);
+    if (!letters.empty()) alts.push_back("[\\\\] [" + letters + "]");
+    for (uint32_t c = 0; c < 0x20; ++c)
+        if (has(s, c) && std::none_of(std::begin(kShortEscapes), std::end(kShortEscapes), [&](const auto& e) { return e.first == c; }))
+            alts.push_back(gbnf_format_literal("\\u00" + std::string(1, "01"[c >> 4]) + "0123456789abcdef"[c & 15]));
+    return alts.size() == 1 && letters.empty() ? alts[0] : "(" + join(alts, " | ") + ")";
+}
+
+// One character at `i` of a pattern, which moves past it.
+uint32_t pattern_char(const std::string& p, size_t& i) {
+    const unsigned char c = (unsigned char) p[i];
+    const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
+    if (len == 0 || i + len > p.size()) throw invalid_pattern("invalid UTF-8 in pattern");
+    uint32_t cp = len == 1 ? c : c & (0xFFu >> (len + 1));
+    for (size_t k = 1; k < len; ++k) {
+        const unsigned char d = (unsigned char) p[i + k];
+        if ((d & 0xC0) != 0x80) throw invalid_pattern("invalid UTF-8 in pattern");
+        cp = (cp << 6) | (d & 0x3F);
+    }
+    static constexpr uint32_t kMinCp[5] = {0, 0, 0x80, 0x800, 0x10000};
+    if (cp < kMinCp[len] || cp > kLastChar || (cp >= 0xD800 && cp <= 0xDFFF)) throw invalid_pattern("invalid UTF-8 in pattern");
+    i += len;
+    return cp;
+}
+
+// What the escape at `i` of a pattern stands for. `i` moves past it.
+CharSet pattern_escape(const std::string& p, size_t& i, bool in_class) {
+    if (i + 1 >= p.size()) throw invalid_pattern("trailing backslash");
+    const char c = p[i + 1];
+    i += 2;
+    size_t digits = 0;
+    switch (c) {
+        case 'd': return kDigits;
+        case 'D': return others(kDigits);
+        case 'w': return kWord;
+        case 'W': return others(kWord);
+        case 's': return kSpaces;
+        case 'S': return others(kSpaces);
+        case 't': return {{'\t', '\t'}};
+        case 'n': return {{'\n', '\n'}};
+        case 'r': return {{'\r', '\r'}};
+        case 'f': return {{'\f', '\f'}};
+        case 'v': return {{'\v', '\v'}};
+        case 'x': digits = 2; break;
+        case 'u': digits = 4; break;
+        case 'U': digits = 8; break;
+        default: break;
+    }
+    if (digits > 0) {
+        uint32_t cp = 0;
+        for (; digits > 0; --digits, ++i) {
+            const size_t v = i < p.size() ? std::string_view("0123456789abcdefABCDEF").find(p[i]) : std::string_view::npos;
+            if (v == std::string_view::npos || cp > kLastChar) throw unsupported_pattern("unsupported escape: \\" + std::string(1, c));
+            cp = cp * 16 + (uint32_t) (v < 16 ? v : v - 6);
+        }
+        if (cp > kLastChar || (cp >= 0xD800 && cp <= 0xDFFF)) throw unsupported_pattern("half a surrogate pair");
+        return {{cp, cp}};
+    }
+    if (in_class && c == 'b') return {{'\b', '\b'}};
+    // a letter or a digit means something else (\b, \1, \p{L}); any other character stands for itself
+    if ((unsigned char) c >= 0x80 || has(kWord, (uint32_t) c)) throw unsupported_pattern("unsupported escape: \\" + std::string(1, c));
+    return {{(uint32_t) c, (uint32_t) c}};
+}
+
+// The class at `i` of a pattern, on its '['. `i` moves past its ']'.
+CharSet pattern_class(const std::string& p, size_t& i) {
+    const auto atom = [&](size_t& at) -> CharSet {
+        if (p[at] == '\\') return pattern_escape(p, at, /* in_class */ true);
+        const uint32_t cp = pattern_char(p, at);
+        return {{cp, cp}};
+    };
+    const auto single = [](const CharSet& s) { return s.size() == 1 && s[0].first == s[0].second; };
+    const bool negated = ++i < p.size() && p[i] == '^';
+    if (negated) ++i;
+    CharSet set;
+    while (i < p.size() && p[i] != ']') {
+        CharSet part = atom(i);
+        if (single(part) && i + 1 < p.size() && p[i] == '-' && p[i + 1] != ']') {
+            size_t after = i + 1;
+            const CharSet hi = atom(after);
+            if (single(hi)) {   // else, as in [a-\d], the hyphen is a character
+                if (hi[0].first < part[0].first) throw invalid_pattern("range out of order in a character class");
+                part[0].second = hi[0].first;
+                i = after;
+            }
+        }
+        set.insert(set.end(), part.begin(), part.end());
+    }
+    if (i >= p.size()) throw invalid_pattern("unterminated character class");
+    ++i;
+    if (negated) return others(std::move(set));
+    if (set.empty()) throw unsupported_pattern("empty character class");
+    return set;
+}
+
+}  // namespace
+
+// The rule for a JSON string that `pattern` matches. The pattern is about the string's characters, so a quote, a backslash
+// and a line break are written with their JSON escapes. Without '^' or '$', anything may stand before or after the match.
+std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, const std::string& name) {
+    // '^' in front and '$' at the end are taken for every alternative: "^a|b$" as "^(a|b)$", which is what is meant by it
+    const bool from_start = !pattern.empty() && pattern.front() == '^';
+    size_t backslashes = 0;
+    while (backslashes + 1 < pattern.size() && pattern[pattern.size() - 2 - backslashes] == '\\') ++backslashes;
+    const bool to_end = !pattern.empty() && pattern.back() == '$' && backslashes % 2 == 0;
     std::unordered_map<std::string, std::string> sub_rule_ids;
 
     size_t i = 0;
-    size_t length = sub_pattern.length();
+    size_t length = pattern.length();
     int paren_depth = 0;
+    bool ended = false;   // the present alternative has had its '$'
 
     using literal_or_rule = std::pair<std::string, bool>;
     auto to_rule = [&](const literal_or_rule& ls) {
@@ -23,15 +196,7 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
     std::function<literal_or_rule()> transform = [&]() -> literal_or_rule {
         std::vector<literal_or_rule> seq;
 
-        auto get_dot = [&]() {
-            std::string rule;
-            if (dotall) {
-                rule = "[\\U00000000-\\U0010FFFF]";
-            } else {
-                rule = "[^\\x0A\\x0D]";
-            }
-            return add_rule("dot", rule);
-        };
+        const auto get_dot = [&]() { return add_rule("dot", json_char_rule(others(dotall ? CharSet{} : CharSet{{'\n', '\n'}, {'\r', '\r'}}))); };
 
         // Joins the sequence, merging consecutive literals together.
         auto join_seq = [&]() {
@@ -63,6 +228,20 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
         };
 
         bool last_quantified = false;
+        const auto anything = [&]() {
+            seq.emplace_back(prim("char") + "*", false);
+            last_quantified = true;
+        };
+        const auto begin_alternative = [&]() {
+            last_quantified = false;
+            if (paren_depth > 0) return;
+            if (i < length && pattern[i] == '^') i++;
+            else if (!from_start) anything();
+        };
+        const auto end_alternative = [&]() {
+            if (paren_depth == 0 && !ended && !to_end) anything();
+            ended = false;
+        };
         auto parse_nonneg_int = [](const std::string& s, int& out) -> bool {
             if (s.empty()) return false;
             for (char ch : s) {
@@ -79,16 +258,18 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
             }
         };
 
+        begin_alternative();
         while (i < length) {
-            char c = sub_pattern[i];
+            char c = pattern[i];
+            if (ended && c != '|') throw unsupported_pattern("anchor inside the pattern");
             if (c == '.') {
                 seq.emplace_back(get_dot(), false);
                 last_quantified = false;
                 i++;
             } else if (c == '(') {
                 i++;
-                if (i < length && sub_pattern[i] == '?') {
-                    if (i + 1 < length && sub_pattern[i + 1] == ':') {
+                if (i < length && pattern[i] == '?') {
+                    if (i + 1 < length && pattern[i + 1] == ':') {
                         i += 2;   // skip "?:" for non-capturing group, treat as regular group
                     } else {
                         // lookaround, named group, inline flags, ...
@@ -105,32 +286,17 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
                 paren_depth--;
                 return join_seq();
             } else if (c == '^' || c == '$') {
-                throw unsupported_pattern("anchor inside the pattern");
+                if (c == '^' || (paren_depth > 0 && i + 1 < length)) throw unsupported_pattern("anchor inside the pattern");
+                ended = true;
+                i++;
             } else if (c == '[') {
-                std::string square_brackets = std::string(1, c);
-                i++;
-                while (i < length && sub_pattern[i] != ']') {
-                    if (sub_pattern[i] == '\\') {
-                        auto escape_length = gbnf_escape_length(sub_pattern, i);
-                        if (escape_length == 0) {
-                            throw unsupported_pattern("unsupported escape in character class: " + sub_pattern.substr(i, 2));
-                        }
-                        square_brackets += sub_pattern.substr(i, escape_length);
-                        i += escape_length;
-                    } else {
-                        square_brackets += gbnf_escape_ctl(std::string(1, sub_pattern[i]));
-                        i++;
-                    }
-                }
-                if (i >= length) throw invalid_pattern("unterminated character class");
-                square_brackets += ']';
-                i++;
-                seq.emplace_back(square_brackets, false);
+                seq.emplace_back(json_char_rule(pattern_class(pattern, i)), false);
                 last_quantified = false;
             } else if (c == '|') {
+                end_alternative();
                 seq.emplace_back("|", false);
-                last_quantified = false;
                 i++;
+                begin_alternative();
             } else if (c == '*' || c == '+' || c == '?') {
                 if (seq.empty() || (!seq.back().second && seq.back().first == "|") || last_quantified) {
                     throw invalid_pattern("nothing to repeat");
@@ -138,13 +304,13 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
                 seq.back() = std::make_pair(to_rule(seq.back()) + c, false);
                 i++;
                 // Full-string language is identical for lazy quantifiers (*?, +?, ??); consume the modifier.
-                if (i < length && sub_pattern[i] == '?') i++;
+                if (i < length && pattern[i] == '?') i++;
                 last_quantified = true;
             } else if (c == '{') {
                 std::string curly_brackets = std::string(1, c);
                 i++;
-                while (i < length && sub_pattern[i] != '}') {
-                    curly_brackets += sub_pattern[i];
+                while (i < length && pattern[i] != '}') {
+                    curly_brackets += pattern[i];
                     i++;
                 }
                 if (i >= length) throw unsupported_pattern("unterminated curly brackets");
@@ -188,52 +354,29 @@ std::string SchemaConverter::Impl::pattern_to_rule(const std::string& pattern, c
                 }
                 seq.back().first = build_repetition(sub_is_literal ? "\"" + sub + "\"" : sub, min_times, max_times, "");
                 seq.back().second = false;
-                if (i < length && sub_pattern[i] == '?') i++;
+                if (i < length && pattern[i] == '?') i++;
                 last_quantified = true;
             } else {
-                // Emit one complete atom (escape, quote, or UTF-8 code point) per entry so any following
-                // quantifier binds only to it; join_seq() merges consecutive unquantified literals.
-                std::string atom;
+                // One character per entry so any following quantifier binds only to it; join_seq() merges consecutive
+                // unquantified literals.
+                CharSet set;
                 if (c == '\\') {
-                    if (i == length - 1) throw invalid_pattern("trailing backslash");
-                    char next = sub_pattern[i + 1];
-                    if (escaped_in_regexps_but_not_in_literals(next)) {
-                        atom += next;
-                        i += 2;
-                    } else {
-                        auto escape_length = gbnf_escape_length(sub_pattern, i);
-                        if (escape_length == 0) {
-                            throw unsupported_pattern("unsupported escape: " + sub_pattern.substr(i, 2));
-                        }
-                        atom = sub_pattern.substr(i, escape_length);
-                        i += escape_length;
-                    }
-                } else if (c == '"') {
-                    atom = "\\\"";
-                    i++;
-                } else if (non_literal(c)) {
-                    throw unsupported_pattern(std::string("unsupported character: ") + c);
+                    set = pattern_escape(pattern, i, /* in_class */ false);
                 } else {
-                    unsigned char uc = (unsigned char) c;
-                    size_t clen = uc < 0x80 ? 1 : (uc >> 5) == 6 ? 2 : (uc >> 4) == 14 ? 3 : (uc >> 3) == 30 ? 4 : 0;
-                    if (clen == 0 || i + clen > length) throw invalid_pattern("invalid UTF-8 in pattern");
-                    uint32_t cp = clen == 1 ? uc : uc & (0xFFu >> (clen + 1));
-                    for (size_t k = 1; k < clen; ++k) {
-                        unsigned char d = (unsigned char) sub_pattern[i + k];
-                        if ((d & 0xC0) != 0x80) throw invalid_pattern("invalid UTF-8 in pattern");
-                        cp = (cp << 6) | (d & 0x3F);
-                    }
-                    static constexpr uint32_t kMinCp[5] = {0, 0, 0x80, 0x800, 0x10000};
-                    if (cp < kMinCp[clen] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-                        throw invalid_pattern("invalid UTF-8 in pattern");
-                    }
-                    atom = clen == 1 ? gbnf_escape_ctl(std::string(1, c)) : sub_pattern.substr(i, clen);
-                    i += clen;
+                    const uint32_t cp = pattern_char(pattern, i);
+                    set = {{cp, cp}};
                 }
-                seq.emplace_back(std::move(atom), true);
+                if (set.size() == 1 && set[0].first == set[0].second) {
+                    const std::string quoted = JsonValue::quote(cpt_to_utf8(set[0].first));
+                    const std::string literal = gbnf_format_literal(quoted.substr(1, quoted.size() - 2));
+                    seq.emplace_back(literal.substr(1, literal.size() - 2), true);
+                } else {
+                    seq.emplace_back(json_char_rule(set), false);
+                }
                 last_quantified = false;
             }
         }
+        end_alternative();
         return join_seq();
     };
 
@@ -252,18 +395,6 @@ std::string SchemaConverter::Impl::not_strings(const std::vector<std::string>& s
         encoded.push_back(q.substr(1, q.size() - 2));
     }
     Trie trie(encoded);
-
-    auto class_char = [](uint32_t cp) -> std::string {
-        switch (cp) {
-            case '\\': return "\\\\";
-            case '"': return "\\\"";
-            case '[': return "\\[";
-            case ']': return "\\]";
-            case '-': return "\\-";
-            case '^': return "\\x5e";
-            default: return gbnf_escape_ctl(cpt_to_utf8(cp));
-        }
-    };
 
     std::string char_rule = prim("char");
     std::ostringstream out;

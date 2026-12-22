@@ -222,7 +222,7 @@ void llama_schema_cases_b(const std::function<void(const TestCase &)> & test) {
             "pattern": "^\"$"
         })""",
         R"""(
-            root ::= "\"" ("\"") "\""
+            root ::= "\"" ("\\\"") "\""
             space ::= | " " | "\n"{1,2} [ \t]{0,20}
         )"""
     });
@@ -248,7 +248,7 @@ void llama_schema_cases_b(const std::function<void(const TestCase &)> & test) {
             "pattern": "^(\\([0-9]{1,3}\\))?[0-9]{3}-[0-9]{4} a{3,5}nd...$"
         })""",
         R"""(
-            dot ::= [^\x0A\x0D]
+            dot ::= ([^\x00-\x1f\"\\\x7f] | [\\] [\"\\bft])
             root ::= "\"" (("(" root-1{1,3} ")")? root-1{3,3} "-" root-1{4,4} " " "a"{3,5} "nd" dot dot dot) "\""
             root-1 ::= [0-9]
             space ::= | " " | "\n"{1,2} [ \t]{0,20}

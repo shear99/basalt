@@ -90,9 +90,6 @@ void build_min_max_int(bool has_min, int64_t min_value, bool has_max, int64_t ma
 const std::unordered_map<std::string, BuiltinRule>& primitive_rules();
 const std::unordered_map<std::string, BuiltinRule>& string_format_rules();
 bool is_reserved_name(const std::string& name);
-bool non_literal(char c);
-bool escaped_in_regexps_but_not_in_literals(char c);
-size_t gbnf_escape_length(const std::string& pattern, size_t pos);
 std::string gbnf_escape_ctl(const std::string& s);
 std::string cpt_to_utf8(uint32_t c);
 

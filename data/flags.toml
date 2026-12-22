@@ -534,7 +534,7 @@ fit-max-tokens.help = "clamp max_tokens to the remaining context instead of reje
 fit-max-tokens.doc = {type = "switch", default = "off", text = "Clamp `max_tokens` to the remaining context instead of a 400."}
 grammar.flag = {action = "on-off", default = true, scope = "entry"}
 grammar.help = "hold every tool call and JSON response format to a grammar in the engine (on by default; a request with strict: true gets it either way); --no-grammar turns it off"
-grammar.doc = {type = "switch (`--no-grammar`)", default = "on", text = "Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400."}
+grammar.doc = {type = "switch (`--no-grammar`)", default = "on", text = "Hold tool calls and JSON formats (`json_object`, `json_schema`) to their schema inside the engine. Without it, other JSON formats are refused with 400. A string is held to its `pattern` too, unless the pattern has a look-around, a named group, a back reference, `\\b`, `\\p{...}` or an anchor inside a group: such a string is free."}
 more-samplers.flag = {choices = ["on", "off"]}
 more-samplers.help = "on: a request may set tfs, typical, top_a, xtc, dynatemp and smoothing (they need top_k 1..64); off (the default) such a request gets a 400"
 more-samplers.doc = {type = "`on`, `off`", default = "off", text = "`on`: a request may set `tfs`, `typical`, `top_a`, `xtc_*`, `dynatemp_*` and `smoothing_*` (they need `top_k` 1 to 64); off: such a request gets a 400. [sampling](sampling.md#the-optional-samplers-and-raw-grammars)"}
