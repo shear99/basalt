@@ -1,0 +1,7 @@
+basalt mistral5: expert homes of 512 per layer: main card 0, second card 0, RAM 512, file 0; main card copies 40 (25940 MiB free as the tier opened)
+basalt mistral5: VRAM expert tier 3.61 GiB, 40 of 512 experts per layer (8%); CPU pool 5 workers
+basalt mistral5: VRAM expert tier copies by layer (the model's weights): 55 55 55 49 52 50 39 38 42 32 34 32 35 33 39 28 38 31 41 39 36 28 31 31 32 32 38 41 74
+basalt mistral5: RAM expert tier: 46.33 GiB CUDA-pinned through host VMM
+basalt mistral5: VRAM expert tier seed: 1160 of 1160 copy slots filled from the 512 experts a layer held in RAM
+basalt serve: 21862 MiB of VRAM free with everything loaded
+basalt mistral5: TIER final: 4498689 lookups: 42.7% VRAM, 0.0% second card, 0.0% bus copy, 57.3% CPU (file 0.0%); promoted 44193, dropped 0, bus 50%/50%

@@ -1,0 +1,49 @@
+step write vs FP64: max abs 4.503e-07 relative 1.252e-03
+step read 0 vs FP64: max abs 5.150e-07 relative 2.554e-04
+step read 1 vs FP64: max abs 7.548e-07 relative 5.118e-04
+bench stream_step write + 2 reads + q8_1, 4 rows: 7.98 us 66.4 GB/s
+bench relu2_q8_1 4096 values (the shared expert's window row): 6.8 us
+latent_combine vs FP64: max abs 6.186e-07 relative 2.572e-04
+bench latent_combine T1 6.693 us 5.5 effective GB/s
+bench latent_combine T4 6.434 us 21.5 effective GB/s
+bench moe_merge 1 host pairs x 768: 6.83 us, 0.45 GB/s
+bench moe_merge 4 host pairs x 768: 8.74 us, 1.41 GB/s
+bench moe_merge 16 host pairs x 768: 11.88 us, 4.14 GB/s
+bench moe_merge 40 host pairs x 768: 24.92 us, 4.93 GB/s
+bench moe_ring 1 rows x 768: 8.90 us, 8.44 us with a split
+bench moe_ring 9 rows x 768: 7.61 us, 9.78 us with a split
+prompt convolution vs FP64: max abs 1.995e-07 relative 3.846e-02
+bench gdp_conv_prompt 600 rows x 16896: 31.44 us, 2580 effective GB/s
+gdp segments in one launch: each the bits of its own window
+gdp_commit vs FP64: max abs 4.55e-08, max relative 3.92e-01
+prompt scan output vs FP64: max abs 3.981e-09 relative 3.158e-03
+prompt scan state vs FP64: max abs 4.552e-08 relative 4.005e-01
+gdp_scan vs FP64: output 1.83e-07 state 1.11e-06; gdp_scan_prompt: output 2.09e-07 state 1.18e-06
+FAIL gdp_gate_norm: q8_1 codes are native_quantize_q8_1's bits
+bench gdp_prep 2048 rows x 24 heads: 108 us
+bench gdp_scan 2048 rows x 24 heads: 1282 us
+bench gdp_gram 2048 rows x 24 heads: 41.3 us, 2511 effective GB/s
+bench gdp_scan_prompt 2048 rows x 24 heads: 532.3 us, 293 effective GB/s
+bench gdp_commit 1 rows: separate 223.20 us, together 15.12 us (3446 effective GB/s, warm)
+bench gdp_commit 2 rows: separate 222.70 us, together 20.84 us (2586 effective GB/s, warm)
+bench gdp_commit 3 rows: separate 211.33 us, together 28.94 us (1924 effective GB/s, warm)
+kv_store fp8: max |stored - value| 0.1250
+sdsa_attend fp8: max rel err 2.81e-03
+sdsa_attend_rows fp8: max rel err 2.81e-03, against the chunked kernel 0.00e+00
+sdsa_attend with a row table: the same bits
+sdsa cells 720 bytes apart in one range: the same bits
+bench idx_scores 2048 rows x 16384 keys: 96 us
+bench idx_topk 2048 rows x 16384 keys: 151 us
+bench sdsa_attend 2048 rows x 2048 keys x 16 heads: 1792 us
+bench sdsa_attend 1 row x 1024 keys x 16 heads: 17.7 us
+bench sdsa_attend 1 row x 2048 keys x 16 heads: 15.8 us
+bench sdsa_attend_rows 2048 rows x 2048 keys x 16 heads: 750 us
+bench decode  1 rows x 131072 keys: idx_scores 11 us, idx_topk 28 us, sdsa_attend 15 us
+bench decode  6 rows x 131072 keys: idx_scores 18 us, idx_topk 28 us, sdsa_attend 16 us
+bench decode 16 rows x 131072 keys: idx_scores 17 us, idx_topk 27 us, sdsa_attend 22 us
+kv_store int8: max |stored - value| 0.0118
+sdsa_attend int8: max rel err 3.98e-03
+sdsa_attend_rows int8: max rel err 3.98e-03, against the chunked kernel 0.00e+00
+head screen: 23/24 picks the full head's, log prob within 5.79e-03; listed rows the bits of the head
+head screen: rows repacked in place the whole pack's bytes
+mistral5_kernels_parity: 1 failed
