@@ -6,7 +6,7 @@ An agent's conversations with a running server, one JSON a run: the totals, then
 python agent_turns.py --kind mixed --steps 20 --page-chars 30000 --seed 1 --corpus DOCS --log ENGINE_LOG --out FILE
 ```
 
-`mixed` reads ten pages of the repository's docs with one tool and then gets ten made-up pictures of 1024 x 1024 from another. `pictures` gets fourteen pictures alone. The last two turns ask for the codes the model has seen, once in the same conversation and once from another start, where everything is read and `again` means nothing. The totals leave both out.
+`mixed` reads ten pages of the repository's docs with one tool and then gets ten made-up pictures of 1024 x 1024 from another. `pictures` gets fourteen pictures alone. The last two turns ask for the codes the model has seen, once in the same conversation and once from another start, where everything is read and `again` means nothing. The totals leave both out, except `kept` and `left`: these count every turn whose prompt kept the ids of a reply in other tokens than the tokenizer's, or left them.
 
 | folder | model | pages | runs |
 | --- | --- | --- | --- |
