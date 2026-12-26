@@ -30,11 +30,11 @@ Each was built from a clean worktree. `builds.txt` holds, for each build, the co
 
 The speed of a set depends on what the server answered before it, so edits and fresh are two orders of the same requests and not to be averaged.
 
-The two logs come from test builds, 683973af9 on N and 09b93ba55 on A. They add only `draftlog.patch`, which ends the line of a window with its copy's match and length, whether the copy leaves the drafter's tree, and the rate the policy expected of matches of 24 tokens and more. `N.txt` and `A.txt` are the output of `draftlog.py LOG 28`. A set has 28 requests there, as the first two warm up and are not in the JSON.
+The two logs come from test builds that are not pushed, 683973af9 on N and 09b93ba55 on A. They add only `draftlog.patch` (`git apply --3way` on A), which ends the line of a window with its copy's match and length, whether the copy leaves the drafter's tree, and the rate the policy expected of matches of 24 tokens and more. `N.txt` and `A.txt` are the output of `draftlog.py LOG 28`. A set has 28 requests there, as the first two warm up and are not in the JSON.
 
 ## `edits/`, `fresh/`, `two-slots/`, `bench/`: the first set
 
 - N: bcc4ba3ef
-- A: bcc4ba3ef with `0c65d540c/first-set.patch`. It was not committed, so the JSON of A names bcc4ba3ef too. The patch has the code of 0c65d540c; one sentence in docs/models/museglimmer.md differs.
+- A: bcc4ba3ef with `0c65d540c/first-set.patch`. It was not committed, so the JSON of A names bcc4ba3ef too. The patch is 0c65d540c without its sentence in docs/models/museglimmer.md: leaving `docs/` out, both have the stable patch ID 305d6f9e23700123e7a9906740ed61aa12cf8031.
 
 The order in `edits` was N A (two runs of another build) A N, so the runs are 1, 2, 5 and 6. In two-slots it was N A A N. The rest is as above.
