@@ -1,6 +1,7 @@
 // src/core/expert_tier_ram.cpp - the routed-expert tiers' RAM copies and route tables, the slot classes of a layer and
 // the seeding of the base slots.
 #include "basalt/core/expert_tier.hpp"
+#include "basalt/core/profile_learning.hpp"
 
 #include "basalt/core/device.hpp"
 #include "basalt/core/loader.hpp"
@@ -370,6 +371,7 @@ bool ExpertTier::attach(std::string& err) {
     promoted_ = 0;
     if (!plan_ext(err) || !open_route(err)) return false;   // after the RAM tier is pinned: its registration takes VRAM too
     open_fetch_scratch();
+    for (size_t c = 0; c < shares_.size(); ++c) tune_share(c);
     return true;
 }
 
@@ -462,13 +464,13 @@ bool ExpertTier::init_sparse_down(std::string& err) {
     return true;
 }
 
-// Non-evicting flat byte-packed PCIe fetch scratch, allocated only from headroom left free AFTER base/ext VRAM slots
-// are placed so it never evicts a permanent slot per layer. Before the first prompt loads prefill/cuBLAS modules,
-// keeps free_floor_ + 192 MiB untouched; after reclaim() (modules already resident), keeps free_floor_ + 64 MiB.
-// Double-buffered (2 banks + 2 events) when each bank can hold at least 4 max-size blobs; falls back to 1 bank (or off)
-// rather than activating a tiny bank that would starve wide-window fetches.
+// Non-evicting flat byte-packed PCIe fetch scratch from headroom left after base/ext VRAM slots. Before the first
+// prompt loads prefill/cuBLAS modules keeps free_floor_ + 192 MiB untouched; after reclaim() keeps + 64 MiB.
+// Double-buffered (2 banks + 2 events) when each bank holds at least 4 max-size blobs; else 1 bank or off.
 void ExpertTier::open_fetch_scratch(bool after_reclaim) {
-    if (s_.fetch_scratch <= 0 || fetch_scratch_max_blob_ == 0 || fetch_scratch_ != nullptr || reads_.is_open()) return;
+    if (s_.fetch_scratch <= 0 || fetch_scratch_max_blob_ == 0 || fetch_scratch_ != nullptr ||
+        direct_vram_ssd_ || s_.diag_tier_frozen || cover_ <= 0 || (reads_.is_open() && !s_.fetch_spill_hits))
+        return;
     uint64_t free_b = 0, total_b = 0;
     std::string why;
     if (!core::device_memory(-1, free_b, total_b, why)) return;
@@ -613,22 +615,15 @@ bool ExpertTier::land_ram(std::string& err) {
         uint64_t host_pinned = 0;
         for (const auto& a : ram_allocations_)
             if (a.allocation_pinned()) host_pinned += a.capacity();
-        if (ram_pins_.empty()) {
-            ram_pins_ = core::pin_ram_spans(ram_allocations_, s_.ram_mapped);
-        } else {
+        if (ram_pins_.empty()) ram_pins_ = core::pin_ram_spans(ram_allocations_, s_.ram_mapped);
+        else
             for (size_t i = 0; i < ram_pins_.size(); ++i)
                 if (!ram_pins_[i].registered_bytes && ram_pins_[i].refused.empty())
                     ram_pins_[i] = core::pin_ram(ram_allocations_[i], {}, s_.ram_mapped);
-        }
         if (host_pinned)
             basalt::log::info(s_.area.c_str(), "RAM expert tier: %.2f GiB CUDA-pinned through host VMM", host_pinned / 1073741824.0);
         ram_device_.assign(s_.ram_mapped ? ram_pins_.size() : 0, nullptr);
-        for (size_t l = 0; l < ram_device_.size(); ++l) {
-            void* at = ram_pins_[l].allocation_backed ? ram_[l] : nullptr;   // host VMM: one address on both sides
-            if (!at && ram_pins_[l].registered_bytes && cudaHostGetDevicePointer(&at, ram_[l], 0) != cudaSuccess)
-                at = nullptr, (void) cudaGetLastError();   // the layer's experts off the card stay with the CPU
-            ram_device_[l] = static_cast<const uint8_t*>(at);
-        }
+        for (size_t l = 0; l < ram_device_.size(); ++l) ram_device_[l] = core::pinned_ram_device(ram_pins_[l], ram_[l]);
         int unpinned = 0;
         for (const core::RamPin& p : ram_pins_) unpinned += p.registered_bytes == 0;
         if (unpinned > 0)
@@ -663,9 +658,17 @@ int ExpertTier::ranked(int layer, int r) const {
     return rank_.empty() ? r : rank_[(size_t) layer * n_expert_ + r];
 }
 
-// The routing order from the profile file: per layer, the order its pairs come in.  A tier that owns a SLICE of the
-// model's layers (ExpertTierSpec::profile_*, a gpu-mode split card) reads the full profile and keeps the ranking of
-// its own layers - the same slice core::build_expert_rank applies in the CPU unit tests.
+void ExpertTier::append_profile(std::vector<std::pair<int32_t, int32_t>>& pairs) const {
+    if (profile_looks_.empty()) return;
+    std::vector<int32_t> order((size_t) n_expert_);
+    for (int l = 0; l < n_layers_; ++l) {
+        for (int r = 0; r < n_expert_; ++r) order[(size_t) r] = ranked(l, r);
+        rank_by_lookups(order, profile_looks_.data() + (size_t) l * n_expert_, [this, l](int e) { return blob_bytes_at(l, e); });
+        for (int e : order) pairs.emplace_back(s_.profile_layer_lo + l, e);
+    }
+}
+
+// Read the full profile, keeping experts in file order within each layer owned by this tier.
 bool ExpertTier::load_rank(std::string& err) {
     const std::string& path = s_.expert_profile;
     if (path.empty()) return true;
@@ -722,8 +725,7 @@ void ExpertTier::plan_layer_classes(int layer, int64_t N, std::vector<SlotClass>
     std::vector<int64_t> cnt(M, 0);
     int64_t cum_used = 0;
     // Walk largest-to-smallest capacity classes using cumulative upper tails (> szs[i - 1]) so Hall's condition holds
-    // for both the top-N profile prefix and the top-100 density (with +1 slack, floor 2 on the largest class when
-    // N < n_expert_ for domain shift).
+    // for the top-N profile prefix and top-100 density (+1 slack, floor 2 on the largest class when N < n_expert_).
     for (size_t i = M - 1; i >= 1; --i) {
         const uint64_t prev_cap = szs[i - 1];
         int64_t c_raw = 0, c_dom_cnt = 0;
