@@ -1,0 +1,65 @@
+N
+  commit: a17557a0a8629cf021e9fc70d07eb1cd3103191f
+  git status --short before the build: (empty)
+  git status --short after the build: (empty)
+  basalt --version: v0.11.0 (a17557a0a8)
+  configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=museglimmer -DBASALT_PYTHON_ENV=OFF -DBUILD_TESTING=ON
+  build start 2026-12-26 23:04:07 end 2026-12-26 23:16:15 exit 0 (+0900)
+  sha256 basalt.exe       1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+  sha256 basalt-bench.exe c09698e6a3a1d44b041982f3a313fa5ef7437f64391bd1e24b9e58397fd51d38
+
+A
+  commit: 0c65d540c163eace5416bf7b3148b55512028c18
+  git status --short before the build: (empty)
+  git status --short after the build: (empty)
+  basalt --version: v0.11.0 (0c65d540c1)
+  configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=museglimmer -DBASALT_PYTHON_ENV=OFF -DBUILD_TESTING=ON
+  build start 2026-12-26 23:04:07 end 2026-12-26 23:16:14 exit 0 (+0900)
+  sha256 basalt.exe       77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+  sha256 basalt-bench.exe 4ef8848009f0808c3905fffae7e3c23b36cc5e6ff1ff45e10dbd797e79efe3c7
+
+DN (draft log only, no speeds)
+  commit: 683973af990f3dba7736bb1da9dc83f3d5ca999d
+  git status --short before the build: (empty)
+  git status --short after the build: (empty)
+  basalt --version: v0.11.0 (683973af99)
+  configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=museglimmer -DBASALT_PYTHON_ENV=OFF -DBUILD_TESTING=ON
+  build start 2026-12-26 23:55:41 end 2026-12-26 23:55:54 exit 0 (+0900); built on from the finished build of N
+  sha256 basalt.exe       7532c7b2fcafaa2e2960e580e05df9ddc51ca77ae37ef5de65c21dc019ea5009
+  (basalt-bench.exe was not built from this commit, and not used)
+
+DA (draft log only, no speeds)
+  commit: 09b93ba551264a8a188bd09b69c651c9478267f3
+  git status --short before the build: (empty)
+  git status --short after the build: (empty)
+  basalt --version: v0.11.0 (09b93ba551)
+  configure: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBASALT_MODELS=museglimmer -DBASALT_PYTHON_ENV=OFF -DBUILD_TESTING=ON
+  build start 2026-12-26 23:55:41 end 2026-12-26 23:55:54 exit 0 (+0900); built on from the finished build of A
+  sha256 basalt.exe       5ae33384d7423abe083df164c9d47052e06829565875b1d3c50cf39675946e85
+  (basalt-bench.exe was not built from this commit, and not used)
+
+At every start of a server or a bench: time (+0900), run, version, sha256 of basalt.exe
+2026-12-26 23:17:08  a1_N          v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:18:47  a2_A          v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:20:23  a3_A          v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:21:59  a4_N          v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:23:39  fresh1_N      v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:25:06  fresh2_A      v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:26:30  fresh3_A      v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:27:56  fresh4_N      v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:29:23  two1_N        v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:30:11  two2_A        v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:30:58  bench1_N      v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:31:45  bench2_A      v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:45:22  two3_N        v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:46:09  two4_A        v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:46:57  two5_A        v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:47:44  two6_N        v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:48:32  two7_N        v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:49:19  two8_A        v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:50:07  two9_A        v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:50:55  two10_N       v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:51:43  bench3_A      v0.11.0 (0c65d540c1)  77fe4e2395cee509f6466973a11733feec4690dce1cb2c2c6b11006efb81d942
+2026-12-26 23:52:29  bench4_N      v0.11.0 (a17557a0a8)  1efe12d27d57dcb9d055992c71f4cd6c590f9d44d94740ccc2bc4fa7fb684556
+2026-12-26 23:56:00  draft-log N   v0.11.0 (683973af99)  7532c7b2fcafaa2e2960e580e05df9ddc51ca77ae37ef5de65c21dc019ea5009
+2026-12-26 23:56:57  draft-log A   v0.11.0 (09b93ba551)  5ae33384d7423abe083df164c9d47052e06829565875b1d3c50cf39675946e85

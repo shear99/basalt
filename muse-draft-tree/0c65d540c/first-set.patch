@@ -1,0 +1,113 @@
+diff --git a/include/basalt/spec/draft_policy.hpp b/include/basalt/spec/draft_policy.hpp
+index 2fd183a55..7858edc71 100644
+--- a/include/basalt/spec/draft_policy.hpp
++++ b/include/basalt/spec/draft_policy.hpp
+@@ -55,7 +55,10 @@ public:
+     /// `t_mtp`: the MTP's window; `lookup_k`: the lookup proposal's length (0 = none); `match`: its match length.
+     /// `sampled` (here and below): the copy's outcomes are those of requests that sample (temperature above 0). A greedy
+     /// copy breaks off less often, so the two keep counts of their own and neither expects the other's acceptance.
+-    Pick choose(int t_mtp, int lookup_k, int match, bool sampled = false) const;
++    /// `parts`: the window is a draft tree's, whose drafts state no chance, and the proposal does not go on as they do. One
++    /// of the two is wrong there. A drafter whose last window held to its end follows the source as well as the copy does
++    /// and has seen the edit the copy runs past, so it keeps the window; one that broke off is weighed as ever.
++    Pick choose(int t_mtp, int lookup_k, int match, bool sampled = false, bool parts = false) const;
+     /// After the round: the window it used, the drafts accepted, and the round's time (verify + commit + draft).
+     void observe(bool lookup, int t, int accepted, int match, double round_ms, bool sampled = false);
+ 
+@@ -111,6 +114,7 @@ private:
+     std::array<long, kMaxT + 1> seen_{};                   // the round each size was last measured
+     long round_ = 0;
+     std::array<double, kMaxT + 1> mtp_tok_{}, mtp_n_{};    // tokens committed by MTP windows of that size
++    bool held_ = false;                                    // the drafter's last window was accepted to its end
+     struct LookupCount { std::array<double, kBuckets> ok{}, bad{}; };   // lookup drafts accepted / windows cut short, decayed
+     LookupCount lookups_[2]{};                             // of greedy requests, of sampled ones
+     std::array<double, kChanceBins> c_ok_{}, c_n_{};       // drafter drafts accepted / tested, by stated chance, decayed
+diff --git a/src/program/serve/session_request.cpp b/src/program/serve/session_request.cpp
+index 3eae1b0ac..01d1b2fc3 100644
+--- a/src/program/serve/session_request.cpp
++++ b/src/program/serve/session_request.cpp
+@@ -81,7 +81,8 @@ void SessionRequest::lookup_window(int& T, bool& from_sfx, int& sfx_match) {
+     const bool allow_override = sfx_match >= basalt::spec::SuffixDrafter::LONG_ORDER && (is_tree || n_draft_ == 0 || conf_[0] < 0.85f);
+     if (k <= 0 || (n_draft_ > 0 && sbuf_[0] != drafts_[0] && !allow_override)) return;
+     const bool sampled = sampled_copies();
+-    const basalt::spec::DraftPolicy::Pick pk = is_tree ? rt_.policy->choose(T, k, sfx_match, sampled)
++    const bool parts = is_tree && !std::equal(sbuf_.begin(), sbuf_.begin() + std::min(k, n_draft_), drafts_.begin());
++    const basalt::spec::DraftPolicy::Pick pk = is_tree ? rt_.policy->choose(T, k, sfx_match, sampled, parts)
+                                                     : rt_.policy->choose_window(conf_.data(), n_draft_, k, sfx_match, sampled);
+     if (pk.lookup) {
+         T = std::min(pk.t, most);
+diff --git a/src/program/serve/slot_window.cpp b/src/program/serve/slot_window.cpp
+index e67c2eb3a..609525f0b 100644
+--- a/src/program/serve/slot_window.cpp
++++ b/src/program/serve/slot_window.cpp
+@@ -107,8 +107,9 @@ void Runtime::slot_window_begin(int b, SlotWin& w, int limit) {
+             w.match = sl.sfx->last_match();
+             const bool allow_override = lone_round && w.match >= basalt::spec::SuffixDrafter::LONG_ORDER && (is_tree || sl.n_dr == 0 || sl.dprob[0] < 0.85f);
+             if (k > 0 && (sl.n_dr == 0 || sl.sbuf[0] == sl.dr[0] || allow_override)) {
++                const bool parts = is_tree && !std::equal(sl.sbuf.begin(), sl.sbuf.begin() + std::min(k, sl.n_dr), sl.dr);
+                 const basalt::spec::DraftPolicy::Pick pk = own > 0 || is_tree
+-                    ? bpolicy->choose(w.T, k, w.match, sampled)
++                    ? bpolicy->choose(w.T, k, w.match, sampled, parts)
+                     : bpolicy->choose_window(sl.dprob, std::min(sl.n_dr, most - 1), k, w.match, sampled);
+                 if (pk.lookup && (!(w.cost_planned && own > 0) || pk.t >= w.T)) {
+                     w.T = std::min(pk.t, lookup);
+diff --git a/src/spec/draft_policy.cpp b/src/spec/draft_policy.cpp
+index 80a7d1c16..361d8c07a 100644
+--- a/src/spec/draft_policy.cpp
++++ b/src/spec/draft_policy.cpp
+@@ -137,9 +137,9 @@ double DraftPolicy::mtp_tokens(int t) const {
+     return 1.0 + 0.7 * (t - 1);       // before any MTP window of this size: a typical acceptance
+ }
+ 
+-DraftPolicy::Pick DraftPolicy::choose(int t_mtp, int lookup_k, int match, bool sampled) const {
++DraftPolicy::Pick DraftPolicy::choose(int t_mtp, int lookup_k, int match, bool sampled, bool parts) const {
+     const int t = std::clamp(t_mtp, 1, max_t_);
+-    if (lookup_k <= 0) {
++    if (lookup_k <= 0 || (parts && held_)) {
+         Pick p;
+         p.t = t;
+         return p;
+@@ -289,6 +289,7 @@ void DraftPolicy::observe(bool lookup, int t, int accepted, int match, double ro
+         n.bad[b] = kDecay * n.bad[b] + (accepted < t - 1 ? 1.0 : 0.0);
+     } else {
+         const double got = accepted + 1.0;
++        held_ = t > 1 && accepted == t - 1;
+         mtp_tok_[t] = mtp_n_[t] > 0 ? (1.0 - kTokAlpha) * mtp_tok_[t] + kTokAlpha * got : got;
+         mtp_n_[t] += 1.0;
+     }
+diff --git a/tests/spec/draft_policy_test.cpp b/tests/spec/draft_policy_test.cpp
+index f8d8b858f..b036d2698 100644
+--- a/tests/spec/draft_policy_test.cpp
++++ b/tests/spec/draft_policy_test.cpp
+@@ -21,6 +21,8 @@
+ //  14. drafting that commits more tokens per ms than plain rounds keeps drafting (after a short plain probe);
+ //  15. drafting that loses pauses for most rounds, measures itself again, and drafts again when its rounds get cheap;
+ //  16. an untimed policy always drafts.
++// A draft tree, which states no chances, against a copy that does not go on as it does (choose's `parts`):
++//  17. the tree keeps the window while its last one held to its end; once one broke off, the long match has it again.
+ #include "basalt/spec/draft_policy.hpp"
+ #include "basalt/spec/suffix_drafter.hpp"
+ 
+@@ -426,6 +428,22 @@ int run_wide_copy_test() {
+         const float ch[3] = {0.5f, 0.5f, 0.5f};
+         check(p.choose_window(ch, 3, 31, 30).t > p.choose_window(ch, 3, 31, 30, true).t, "against stated chances too");
+     }
++    {   // a tree of 15 drafts, then a copy of 31 tokens behind a long match that goes on otherwise
++        constexpr int kTree = 16, kCopy = 31, kMatch = 30;
++        const auto resident = [](int t) { return 10.0 + 0.2 * t; };   // a row costs little: every weight is on the card
++        DraftPolicy p(DraftPolicy::kMaxT);
++        for (int i = 0; i < 20; ++i) p.observe(false, kTree, 5, 0, resident(kTree));   // the text before the copy
++        for (int i = 0; i < 20; ++i) p.observe(true, kCopy + 1, kCopy, kMatch, resident(kCopy + 1));
++        const auto takes = [&](bool parts) { return p.choose(kTree, kCopy, kMatch, false, parts).lookup; };
++        check(takes(true) && takes(false), "a tree that broke off gives way to a long match");
++        p.observe(false, kTree, kTree - 1, 0, resident(kTree));
++        check(!takes(true) && p.choose(kTree, kCopy, kMatch, false, true).t == kTree, "one that held keeps its window where the copy parts from it");
++        check(takes(false), "a copy that goes on as the tree does still widens the window");
++        p.observe(true, kCopy + 1, kCopy, kMatch, resident(kCopy + 1));
++        check(!takes(true), "a copy between them does not change that");
++        p.observe(false, kTree, kTree - 2, 0, resident(kTree));
++        check(takes(true), "the next tree that breaks off gives way again");
++    }
+     std::printf(g_fail ? "FAIL\n" : "PASS\n");
+     return g_fail ? 1 : 0;
+ }
